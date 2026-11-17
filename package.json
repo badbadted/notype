@@ -6,6 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "electron .",
+    "test": "node --test test/mouse-config.test.js test/mouse-guard.test.js",
     "icon": "node scripts/generate-icon.js",
     "build": "electron-builder",
     "build:portable": "electron-builder --win portable",

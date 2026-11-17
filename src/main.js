@@ -5,7 +5,7 @@ const { createTray, refreshTrayMenu } = require('./tray');
 const { getStore, getSettingsForRenderer, applySettings } = require('./store');
 const { createRecorderWindow, cleanupOrphanTempAudio } = require('./recorder');
 const { createOverlayWindow, showOverlay, hideOverlay } = require('./overlay');
-const { registerShortcut, unregisterShortcut, handleAudioData, handleSegment, handleListenEvent } = require('./shortcut');
+const { registerShortcut, startMouseConfigGuard, unregisterShortcut, handleAudioData, handleSegment, handleListenEvent } = require('./shortcut');
 
 // ── 跨機部署防護（必須在 app ready 前設定）──────────────────────
 // 來源：feedback_electron_portable_packaging — 否則在其他電腦會無聲閃退
@@ -145,6 +145,7 @@ if (!gotTheLock) {
     createOverlayWindow();
     registerShortcut();
     global.__notypeReregisterShortcut = registerShortcut; // 設定變更時供 IPC 重註冊
+    startMouseConfigGuard(); // 外部改設定檔也重新套用滑鼠觸發鍵＋啟動後再核對（0.1.27）
 
     // 首次啟動開設定頁引導；已設金鑰則靜默常駐
     const store = getStore();

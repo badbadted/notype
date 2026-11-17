@@ -15,6 +15,7 @@ const postFix = (text) => fixText(text, optsFromStore(getStore()));
 const { typeText, copyToClipboard, pressEnter, copySelection, paste, selectLeft, backupClipboard, restoreClipboard } = require('./typer');
 const { log } = require('./logger');
 const xsBridge = require('./xs-bridge');
+const { mouseTriggersFrom, signature, watchConfigFile } = require('./mouse-config');
 
 const user32 = koffi.load('user32.dll');
 const GetAsyncKeyState = user32.func('short __stdcall GetAsyncKeyState(int vKey)');
@@ -265,21 +266,15 @@ function registerShortcut() {
   return null;
 }
 
-function applyMouseTrigger() {
+let appliedMouseSig = null;
+let stopConfigWatch = null;
+
+// reason：寫進 log，事後查得到是啟動、設定頁、外部改檔還是啟動後核對
+function applyMouseTrigger(reason = 'register') {
   const store = getStore();
-  const xsOn = store.get('xsMiddle') === true;
-  // 小帥格開著：中鍵固定給小帥，其他格就算設定檔殘留中鍵也當不使用（設定頁已標「小帥使用」不可選）
-  const pick = (key) => {
-    const v = store.get(key) || 'off';
-    return xsOn && v === 'middle' ? 'off' : v;
-  };
+  const triggers = mouseTriggersFrom((k) => store.get(k));
   setMouseTriggers(
-    {
-      insert: pick('mouseTrigger'),
-      revise: pick('reviseMouseTrigger'),
-      submitToggle: pick('submitToggleMouse'),
-      xiaoshuai: xsOn ? 'middle' : 'off',
-    },
+    triggers,
     {
       insert: { onDown: onMouseTriggerDown, onUp: onMouseTriggerUp },
       revise: { onDown: onReviseMouseDown, onUp: onReviseMouseUp },
@@ -287,6 +282,37 @@ function applyMouseTrigger() {
       xiaoshuai: { onDown: onXsDown, onUp: onXsUp },
     },
   );
+  appliedMouseSig = signature(triggers);
+  if (reason !== 'register') log.info(`[mouse] 重新套用滑鼠觸發鍵（${reason}）`);
+  return triggers;
+}
+
+// 重新讀設定檔，跟已套用的不一樣才重套；回傳有沒有重套
+function recheckMouseTrigger(reason) {
+  let triggers;
+  try {
+    const store = getStore();
+    triggers = mouseTriggersFrom((k) => store.get(k));
+  } catch (err) {
+    log.warn('[mouse] 核對滑鼠觸發鍵時讀設定失敗', err && err.message);
+    return false;
+  }
+  if (signature(triggers) === appliedMouseSig) return false;
+  log.warn(`[mouse] 滑鼠觸發鍵跟設定檔不一致（已套用 ${appliedMouseSig} → 設定 ${signature(triggers)}），${reason}`);
+  applyMouseTrigger(reason);
+  return true;
+}
+
+// 啟動後：監看設定檔（外部改設定也生效）＋3 秒、20 秒各核對一次
+function startMouseConfigGuard() {
+  if (stopConfigWatch) return;
+  const store = getStore();
+  log.info(`[mouse] 設定檔 ${store.path} xsMiddle=${JSON.stringify(store.get('xsMiddle'))}`);
+  stopConfigWatch = watchConfigFile(store.path, () => recheckMouseTrigger('設定檔被外部修改'));
+  for (const ms of [3000, 20000]) {
+    const t = setTimeout(() => recheckMouseTrigger(`啟動 ${ms / 1000} 秒後核對`), ms);
+    t.unref?.();
+  }
 }
 
 // 快速開關「說完自動送出」的熱鍵（與主熱鍵分開註冊，同樣自我修復）
@@ -780,8 +806,10 @@ function unregisterShortcut() {
   if (isListening) stopListen();
   globalShortcut.unregisterAll();
   stopMouseHook();
+  if (stopConfigWatch) { stopConfigWatch(); stopConfigWatch = null; }
 }
 
 module.exports = {
   registerShortcut, unregisterShortcut, handleAudioData, handleSegment, handleListenEvent,
+  startMouseConfigGuard, recheckMouseTrigger,
 };
